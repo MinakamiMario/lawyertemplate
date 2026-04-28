@@ -1,108 +1,114 @@
-# Akte-generator POC
+# lawyertemplate
 
-Proof-of-concept voor de architectuur uit `akte-generator-architectuur.md`.
+Schema-driven juridische akte-generator (NL). Wizard → conditionele logica → Word-akte.
 
-**Wat dit bewijst:**
-- Een schema-gedreven vragenlijst → conditionele logica → echte Word-akte
-- De architecturele scheiding (schema / validatie / generator) werkt
-- Type-safety en validatie verhinderen ongeldige output
-- Branch-coverage en audit-trail zijn praktisch haalbaar
+**Eerste akte:** ouderschapsplan, conform artikel 815 lid 3 Rv.
 
-**Wat dit niet is:**
-- Productie-klaar (geen auth, payments, e-signing, geen advocaat-validatie)
-- Juridisch correct (de gegenereerde tekst is illustratief — niet door advocaat getekend)
-- Volledig — slechts 3 artikelen van een ouderschapsplan, geen alimentatie/zorgregeling/etc.
+> Status: proof-of-concept. Niet productie-klaar, niet juridisch gevalideerd per branch. Architectuur en bouwpijplijn zijn echter volledig functioneel — bedoeld als bewijs dat een rechtsgeldig akte-generator-platform haalbaar is met deze stack.
 
-## Snel starten
+## Inhoud van dit repo
 
-Vereist: Node.js 20 of nieuwer.
+```
+.
+├── README.md              ← dit bestand
+├── UITBREIDING.md         ← scope-uitbreiding van v0.1 naar v0.3 (rechtsgeldig)
+├── app/                   ← Next.js app (landing, wizard, resultaat, API)
+├── lib/                   ← schema, validatie, generator (drie strikte lagen)
+├── voorbeeld-output.docx  ← gegenereerde voorbeeld-akte
+└── docs/                  ← context-documenten van het bredere project
+    ├── akte-generator-architectuur.md       ← waarom deze architectuur
+    ├── voorstel-samenvatting.md             ← 1-pagina voorstel klant
+    ├── projectplanning.md                   ← 13-weken planning met mijlpalen
+    ├── klant-intake-document.md             ← vragenlijst voor klantgesprek
+    ├── bot-flowchart-concept.md             ← gerelateerd: WhatsApp-intake-bot
+    └── pdf/                                  ← PDF-versies van alle docs
+```
+
+## Snel draaien
+
+Vereist: Node.js 20+.
 
 ```bash
-cd akte-poc
 npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000>, doorloop de wizard, download de DOCX.
 
-Doorloop de wizard, klik &laquo;Genereer akte&raquo;, en open het gedownloade `.docx`-bestand in Word/LibreOffice/Google Docs.
-
-## Test-scenarios om door te lopen
-
-Demonstreert alle conditionele takken in 4 testritten:
-
-| # | Has children | Aantal | Hoofdverblijf | Verwachte output |
-|---|---|---|---|---|
-| 1 | Nee | — | — | Alleen artikel 1 (partijen) — geen artikel 2/3 |
-| 2 | Ja | 1 | Bij ouder 1 | Artikel 1, 2 (singular: "het kind"), 3 (ouder 1) |
-| 3 | Ja | 2 | Co-ouderschap | Artikel 1, 2 (plural: "de kinderen"), 3 (uitgebreide co-ouderschap-clausule) |
-| 4 | Ja | 3 | Bij ouder 2 | Artikel 1, 2 (3 kinderen genummerd), 3 (ouder 2) |
-
-Bij elk download: open `.docx`, controleer dat:
-- Namen, woonplaats en datums correct ingevuld zijn (NL-datum-format: "12 maart 2018")
-- Singular/plural taalgebruik klopt ("het kind" vs "de kinderen")
-- Conditionele artikelen er wel/niet zijn
-
-## Architectuur
+## Architectuur (drie lagen)
 
 ```
-app/
-  page.tsx                 ← landing
-  wizard/page.tsx          ← multi-step wizard met conditionele logica
-  resultaat/page.tsx       ← bevestigingspagina
-  api/generate/route.ts    ← POST endpoint, valideert + streamt DOCX
-
-lib/
-  schema.ts                ← VRAGEN als data (productie: JSON)
-  validation.ts            ← Zod schemas (per-stap + pre-render kruisvalidatie)
-  generator.ts             ← DOCX-bouwer met expliciete conditionele takken
+┌──────────────────┐    ┌─────────────────────┐    ┌────────────────────┐
+│ Schema           │    │ Validatie           │    │ Generator          │
+│ (lib/schema.ts)  │ ─▶ │ (lib/validation.ts) │ ─▶ │ (lib/generator.ts) │
+│ Vragen als data  │    │ Zod, type-safe,     │    │ Pure functie,      │
+│ Conditioneel     │    │ kruisvalidatie      │    │ deterministisch    │
+└──────────────────┘    └─────────────────────┘    └────────────────────┘
+        │                         │                          │
+        ▼                         ▼                          ▼
+   Wizard UI                Foutmeldingen                  DOCX
+  (app/wizard)              (inline + API)        (Word, met audit-trail)
 ```
 
-### De drie lagen
+**Invariant:** wijziging in één laag raakt nooit een andere. Nieuwe vraag → alleen schema. Nieuwe validatieregel → alleen validation. Tekst van een clausule wijzigen → alleen generator.
 
-1. **Schema** (`lib/schema.ts`) — Vragen, types, conditionele zichtbaarheid. Pure data.
-2. **Validatie** (`lib/validation.ts`) — Per-stap (inline) én pre-render (kruisvalidatie). Geen akte zonder.
-3. **Generator** (`lib/generator.ts`) — Pure functie van gevalideerde antwoorden naar DOCX-buffer.
+## Coverage van de eerste akte (ouderschapsplan)
 
-Wijzigingen blijven binnen één laag:
-- Nieuwe vraag toevoegen → alleen `schema.ts`
-- Nieuwe validatieregel → alleen `validation.ts`
-- Tekst van een clausule wijzigen → alleen `generator.ts`
+- 16 wizard-stappen, ~80+ vragen
+- 16 artikelen in de gegenereerde akte
+- Alle onderwerpen verplicht onder art. 815 lid 3 Rv: zorgverdeling, informatieplicht, consultatie, kostenverdeling
+- Plus standaardpraktijk: gezag, hoofdverblijf, vakanties, feestdagen, school, medisch, reizen, partners, wijziging, geschillen
+- "Niet van toepassing" en "In overleg" overal als opties (fluïde realiteit)
+- Per-kind hoofdverblijf met BRP-inschrijfadres bij co-ouderschap
+- Per-dag zorgregeling (3 dagen ouder 1 / 4 dagen ouder 2 / wisselend / NVT per weekdag)
+- Religieuze feestdagen (Eid al-Fitr, Eid al-Adha, Ramadan; uitbreidbaar)
+- Audit-trail in response-headers: `X-Template-Version`, `X-Branches-Activated`
 
-## Audit-trail
+## Test-scenario's
 
-Elke generatie logt naar de console (zie terminal waar `npm run dev` draait):
+Doorloop deze 4 om alle conditionele takken te zien:
 
-```
-[generate] {"template":"ouderschapsplan-mini","templateVersion":"0.1.0-poc","generatedAt":"2026-04-19T…","branchesActivated":["artikel1_partijen","artikel2_kinderen","artikel3_hoofdverblijf_beide","ondertekening"]}
-```
+| Scenario | Verwacht |
+|---|---|
+| 1 kind, hoofdverblijf ouder 1, alimentatie €350 | Singular ("het kind"), alimentatie-clausule met ingangsdatum + indexering |
+| 2 kinderen, co-ouderschap, geen alimentatie | Plural, per-kind BRP-inschrijfadres, gelijke kostenverdeling |
+| 3 kinderen, per-dag zorgschema (ma-di ouder 1, wo-do ouder 2, wisselend weekend) | Dagverdeling expliciet in akte |
+| Islamitisch gezin, Eid-feestdagen, taalonderwijs Arabisch | Aanvullende artikelen voor religieuze feestdagen + taalonderwijs |
 
-Response-headers bevatten ook `X-Template-Version` en `X-Branches-Activated`. In productie wordt dit naar een database-tabel geschreven en gekoppeld aan de cliënt-account.
+## Migratie naar productie
 
-## Migratie naar productie-architectuur
+Deze POC bouwt de DOCX programmatisch met de `docx`-package. **In productie** schakelen we over naar `docxtemplater`:
 
-Deze POC gebruikt de `docx` npm-package om de DOCX programmatisch te bouwen — alle clausuletekst staat in `lib/generator.ts`. **In productie** schakelen we over naar `docxtemplater`, waarbij:
+- Advocaat beheert `.docx`-templates direct in Word met `{placeholders}`
+- Engine merget template met gevalideerde antwoorden
+- Tekstwijzigingen vereisen geen code-deploy
+- De drie-lagen-architectuur (schema, validatie, audit, branch-tests) blijft identiek
 
-- De advocaat een `.docx`-template in Word zelf beheert met `{placeholders}`
-- De engine het template merget met de gevalideerde antwoorden
-- Tekstuele wijzigingen geen code-deploy vereisen
-
-De rest van de architectuur (schema, validatie, audit, branch-coverage) blijft identiek. De abstractie in `lib/generator.ts` is bewust een functie `generateOuderschapsplan(answers) → Buffer` zodat de implementatie verwisselbaar is.
+Zie [`docs/akte-generator-architectuur.md`](docs/akte-generator-architectuur.md) voor de volledige doorrekening: 170-220u builder-werk + 60-90u advocaat-werk voor de eerste akte productie-klaar.
 
 ## Wat ontbreekt voor productie (parking lot)
 
 | Onderdeel | Inschatting |
 |---|---|
 | docxtemplater + Word-template van advocaat | 15-20u |
-| Out-of-scope detectie (internationale aspecten, ondernemingen, etc.) | 6u |
+| Out-of-scope detectie (internationale aspecten, ondernemingen, schulden) | 6u |
 | Auth + accountbeheer (Supabase) | 10u |
 | Betaling-integratie (Mollie iDEAL) | 10u |
 | Document-preview vóór betaling | 8u |
 | Audit-tabel + reproduceerbaarheid | 6u |
 | Snapshot-tests per template-branch | 15u |
-| Advocaat-review per branch (niet-tech, juridisch) | 20-30u advocaat-werk |
+| Advocaat-review per branch | 20-30u advocaat-werk |
 | AV, disclaimers, AVG-werk | 8u + advocaat-input |
 | E-signing (Yousign / SignWell) | 20u |
 | SEO-content + landingspagina's | 15-25u |
 
-Zie `akte-generator-architectuur.md` voor de volledige doorrekening.
+## Stack
+
+- **Next.js 14** (App Router) — frontend + API in één
+- **TypeScript 5** — strict mode
+- **React Hook Form + Zod** — type-safe wizard + validatie
+- **docx** (open source) — Word-document generatie
+
+## Disclaimer
+
+Dit is een proof-of-concept. De gegenereerde aktes zijn **niet door een advocaat per branch gevalideerd** en mogen niet worden gebruikt zonder juridische review. Het project bewijst de architectuur en bouwpijplijn — productie-gereedheid vereist de stappen in de parking lot hierboven.
